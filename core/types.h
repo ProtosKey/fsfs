@@ -17,9 +17,9 @@ typedef struct fs_node {
   mode_t mode;
   uint32_t flags;
 
-  time_t atime;
-  time_t mtime;
-  time_t ctime;
+  time_t active_time;
+  time_t modify_time;
+  time_t change_time;
 
   struct fs_node *parent;
   void *userdata;

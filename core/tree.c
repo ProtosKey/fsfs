@@ -89,20 +89,44 @@ int fs_insert(fs_node_t *root, const char *path, const char *name,
   time_t now = time(NULL);
   child->type = type;
   child->mode = mode;
-  child->atime = now;
-  child->mtime = now;
-  child->ctime = now;
+  child->active_time = now;
+  child->modify_time = now;
+  child->change_time = now;
   child->parent = node;
 
   node->dir.children[node->dir.count++] = child;
-  node->mtime = now;
-  node->ctime = now;
+  node->modify_time = now;
+  node->change_time = now;
+  return 0;
+}
+
+int fs_set_content(fs_node_t *node, const void *data, size_t len) {
+  if (node == NULL || (len > 0 && data == NULL))
+    return -EINVAL;
+  if (node->type != FS_NODE_FILE)
+    return -EISDIR;
+
+  if (len > node->file.capacity) {
+    uint8_t *buffer = realloc(node->file.content, len);
+    if (!buffer)
+      return -ENOMEM;
+    node->file.content = buffer;
+    node->file.capacity = len;
+  }
+
+  node->file.size = len;
+  if (len > 0)
+    memcpy(node->file.content, data, len);
+
+  time_t current = time(NULL);
+  node->modify_time = current;
+  node->change_time = current;
   return 0;
 }
 
 fs_node_t *fs_create_root(void) {
   fs_node_t *root = calloc(1, sizeof(fs_node_t));
-  if (!root)
+  if (root == NULL)
     return NULL;
 
   char *name = strdup("");
@@ -114,9 +138,9 @@ fs_node_t *fs_create_root(void) {
   root->type = FS_NODE_DIR;
 
   time_t current = time(NULL);
-  root->atime = current;
-  root->mtime = current;
-  root->ctime = current;
+  root->active_time = current;
+  root->modify_time = current;
+  root->change_time = current;
   return root;
 }
 
