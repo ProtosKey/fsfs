@@ -99,3 +99,38 @@ int fs_insert(fs_node_t *root, const char *path, const char *name,
   node->ctime = now;
   return 0;
 }
+
+fs_node_t *fs_create_root(void) {
+  fs_node_t *root = calloc(1, sizeof(fs_node_t));
+  if (!root)
+    return NULL;
+
+  char *name = strdup("");
+  if (name == NULL)
+    return NULL;
+
+  root->name = name;
+  root->mode = 0755;
+  root->type = FS_NODE_DIR;
+
+  time_t current = time(NULL);
+  root->atime = current;
+  root->mtime = current;
+  root->ctime = current;
+  return root;
+}
+
+void fs_free(fs_node_t *node) {
+  if (node == NULL)
+    return;
+
+  if (node->type == FS_NODE_DIR) {
+    for (size_t i = 0; i < node->dir.count; i++)
+      fs_free(node->dir.children[i]);
+    free(node->dir.children);
+  } else
+    free(node->file.content);
+
+  free(node->name);
+  free(node);
+}
