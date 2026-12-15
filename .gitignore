@@ -1,0 +1,12 @@
+mnt/
+build/
+.cache/
+
+*.o
+*.a
+*.so
+*.so.*
+*.d
+*.out
+
+compile_commands.json
