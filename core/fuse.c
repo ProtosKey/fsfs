@@ -164,3 +164,37 @@ int fs_truncate(const char *path, off_t new_size, struct fuse_file_info *file) {
   node->change_time = now;
   return 0;
 }
+
+static int insert_by_path(const char *path, fs_node_type_t type, mode_t mode) {
+  if (path == NULL || path[0] != '/')
+    return -EINVAL;
+
+  const char *last = strrchr(path, '/');
+  const char *name = last + 1;
+  if (name == NULL || !*name)
+    return -EINVAL;
+
+  fs_node_t *root = fuse_get_context()->private_data;
+  if (last == path)
+    return fs_insert(root, "/", name, type, mode & 0777);
+
+  size_t size = (size_t)(last - path);
+  char *parent = malloc(size + 1);
+  if (!parent)
+    return -ENOMEM;
+  memcpy(parent, path, size);
+  parent[size] = '\0';
+
+  int return_value = fs_insert(root, parent, name, type, mode & 0777);
+  free(parent);
+  return return_value;
+}
+
+int fs_create(const char *path, mode_t mode, struct fuse_file_info *file) {
+  (void)file;
+  return insert_by_path(path, FS_NODE_FILE, mode);
+}
+
+int fs_mkdir(const char *path, mode_t mode) {
+  return insert_by_path(path, FS_NODE_DIR, mode);
+}
