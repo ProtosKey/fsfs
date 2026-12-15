@@ -158,3 +158,26 @@ void fs_free(fs_node_t *node) {
   free(node->name);
   free(node);
 }
+
+int fs_remove(fs_node_t *root, const char *path) {
+  fs_node_t *node = fs_find(root, path);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->parent == NULL)
+    return -EBUSY;
+
+  fs_node_t *parent = node->parent;
+  for (size_t i = 0; i < parent->dir.count; i++) {
+    if (parent->dir.children[i] == node) {
+      if (i + 1 < parent->dir.count--)
+        memmove(&parent->dir.children[i], &parent->dir.children[i + 1],
+                (parent->dir.count - i - 1) * sizeof(fs_node_t));
+      time_t current = time(NULL);
+      parent->modify_time = current;
+      parent->change_time = current;
+      fs_free(node);
+      return 0;
+    }
+  }
+  return -ENOENT;
+}
