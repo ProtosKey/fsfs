@@ -1,5 +1,6 @@
 #include "tree.h"
-
+#include "types.h"
+#include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,4 +47,55 @@ fs_node_t *fs_find(fs_node_t *root, const char *path) {
 error_exit:
   free(copy);
   return NULL;
+}
+
+int fs_insert(fs_node_t *root, const char *path, const char *name,
+              fs_node_type_t type, mode_t mode) {
+  if (!name || !*name || equals(name, ".") || equals(name, "..") ||
+      strchr(name, '/'))
+    return -EINVAL;
+
+  fs_node_t *node = fs_find(root, path);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->type != FS_NODE_DIR)
+    return -ENOTDIR;
+
+  for (size_t i = 0; i < node->dir.count; i++) {
+    if (equals(node->dir.children[i]->name, name))
+      return -EEXIST;
+  }
+
+  if (node->dir.count == node->dir.capacity) {
+    size_t new_cap = node->dir.capacity ? node->dir.capacity * 2 : 4;
+    fs_node_t **new_children =
+        realloc(node->dir.children, new_cap * sizeof(fs_node_t *));
+    if (new_children == NULL)
+      return -ENOMEM;
+    node->dir.children = new_children;
+    node->dir.capacity = new_cap;
+  }
+
+  fs_node_t *child = calloc(1, sizeof(fs_node_t));
+  if (child == NULL)
+    return -ENOMEM;
+
+  child->name = strdup(name);
+  if (child->name == NULL) {
+    free(child);
+    return -ENOMEM;
+  }
+
+  time_t now = time(NULL);
+  child->type = type;
+  child->mode = mode;
+  child->atime = now;
+  child->mtime = now;
+  child->ctime = now;
+  child->parent = node;
+
+  node->dir.children[node->dir.count++] = child;
+  node->mtime = now;
+  node->ctime = now;
+  return 0;
 }
