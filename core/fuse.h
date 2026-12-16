@@ -19,5 +19,7 @@ int fs_create(const char *path, mode_t mode, struct fuse_file_info *fi);
 int fs_mkdir(const char *path, mode_t mode);
 int fs_unlink(const char *path);
 int fs_rmdir(const char *path);
+int fs_utimens(const char *path, const struct timespec tv[2],
+               struct fuse_file_info *file);
 
 #endif

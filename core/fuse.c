@@ -222,3 +222,30 @@ int fs_rmdir(const char *path) {
     return -ENOTEMPTY;
   return fs_remove(node);
 }
+
+int fs_utimens(const char *path, const struct timespec time_data[2],
+               struct fuse_file_info *file) {
+  (void)file;
+
+  fs_node_t *node = get_node(path);
+  if (node == NULL)
+    return -ENOENT;
+
+  time_t current = time(NULL);
+  if (time_data == NULL) {
+    node->active_time = current;
+    node->modify_time = current;
+  } else {
+    if (time_data[0].tv_nsec == UTIME_NOW)
+      node->active_time = current;
+    else if (time_data[0].tv_nsec != UTIME_OMIT)
+      node->active_time = time_data[0].tv_sec;
+
+    if (time_data[1].tv_nsec == UTIME_NOW)
+      node->modify_time = current;
+    else if (time_data[1].tv_nsec != UTIME_OMIT)
+      node->modify_time = time_data[1].tv_sec;
+  }
+  node->change_time = current;
+  return 0;
+}
