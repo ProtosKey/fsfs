@@ -202,3 +202,23 @@ int fs_create(const char *path, mode_t mode, struct fuse_file_info *file) {
 int fs_mkdir(const char *path, mode_t mode) {
   return insert_by_path(path, FS_NODE_DIR, mode);
 }
+
+int fs_unlink(const char *path) {
+  fs_node_t *node = get_node(path);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->type != FS_NODE_FILE)
+    return -EISDIR;
+  return fs_remove(node);
+}
+
+int fs_rmdir(const char *path) {
+  fs_node_t *node = get_node(path);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->type != FS_NODE_DIR)
+    return -ENOTDIR;
+  if (node->dir.count > 0)
+    return -ENOTEMPTY;
+  return fs_remove(node);
+}
