@@ -127,11 +127,11 @@ int fs_set_content(fs_node_t *node, const void *data, size_t size) {
     uint8_t *buffer = realloc(node->file.content, capacity);
     if (buffer == NULL)
       return -ENOMEM;
-    node->file.size = size;
     node->file.content = buffer;
     node->file.capacity = capacity;
   }
 
+  node->file.size = size;
   if (size > 0)
     memcpy(node->file.content, data, size);
 
@@ -185,19 +185,22 @@ void fs_free(fs_node_t *node) {
 }
 
 int fs_remove(fs_node_t *node) {
+  if (node == NULL)
+    return -EINVAL;
+  if (node->parent == NULL)
+    return -EBUSY;
+
   fs_node_t *parent = node->parent;
-  for (size_t i = 0; i < parent->dir.count; i++) {
+  for (size_t i = 0; i < parent->dir.count; i++)
     if (parent->dir.children[i] == node) {
       if (i + 1 < parent->dir.count--)
         memmove(&parent->dir.children[i], &parent->dir.children[i + 1],
                 (parent->dir.count - i) * sizeof(fs_node_t *));
-
       time_t current = time(NULL);
       parent->modify_time = current;
       parent->change_time = current;
       fs_free(node);
       return 0;
     }
-  }
   return -ENOENT;
 }
