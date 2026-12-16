@@ -1,6 +1,8 @@
 #include "tree.h"
 #include "types.h"
+#include <bits/floatn.h>
 #include <errno.h>
+#include <linux/limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,10 +51,11 @@ error_exit:
   return NULL;
 }
 
+#define DEFAULT_CAPACITY 8
+
 int fs_insert(fs_node_t *root, const char *path, const char *name,
               fs_node_type_t type, mode_t mode) {
-  if (!name || !*name || equals(name, ".") || equals(name, "..") ||
-      strchr(name, '/'))
+  if (name == NULL || equals(name, ".") || equals(name, "..") || *name == '\0')
     return -EINVAL;
 
   fs_node_t *node = fs_find(root, path);
@@ -61,62 +64,76 @@ int fs_insert(fs_node_t *root, const char *path, const char *name,
   if (node->type != FS_NODE_DIR)
     return -ENOTDIR;
 
-  for (size_t i = 0; i < node->dir.count; i++) {
-    if (equals(node->dir.children[i]->name, name))
+  for (size_t i = 0; i < node->dir.count; i++)
+    if (equals(name, node->dir.children[i]->name))
       return -EEXIST;
-  }
 
   if (node->dir.count == node->dir.capacity) {
-    size_t new_cap = node->dir.capacity ? node->dir.capacity * 2 : 4;
-    fs_node_t **new_children =
-        realloc(node->dir.children, new_cap * sizeof(fs_node_t *));
-    if (new_children == NULL)
+    size_t capacity =
+        node->dir.capacity ? node->dir.capacity * 2 : DEFAULT_CAPACITY;
+    fs_node_t **children =
+        realloc(node->dir.children, capacity * sizeof(fs_node_t *));
+    if (children == NULL)
       return -ENOMEM;
-    node->dir.children = new_children;
-    node->dir.capacity = new_cap;
+    node->dir.children = children;
+    node->dir.capacity = capacity;
   }
 
-  fs_node_t *child = calloc(1, sizeof(fs_node_t));
+  fs_node_t *child = malloc(sizeof(fs_node_t));
   if (child == NULL)
-    return -ENOMEM;
+    goto exit_child;
+  memset(child, 0, sizeof(fs_node_t));
 
   child->name = strdup(name);
-  if (child->name == NULL) {
-    free(child);
-    return -ENOMEM;
-  }
+  if (child->name == NULL)
+    goto exit_child;
 
-  time_t now = time(NULL);
+  time_t current = time(NULL);
   child->type = type;
   child->mode = mode;
-  child->active_time = now;
-  child->modify_time = now;
-  child->change_time = now;
   child->parent = node;
 
+  child->active_time = current;
+  child->modify_time = current;
+  child->change_time = current;
+
+  node->modify_time = current;
+  node->change_time = current;
   node->dir.children[node->dir.count++] = child;
-  node->modify_time = now;
-  node->change_time = now;
+
   return 0;
+exit_child:
+  free(child);
+  return -ENOMEM;
 }
 
-int fs_set_content(fs_node_t *node, const void *data, size_t len) {
-  if (node == NULL || (len > 0 && data == NULL))
+#define MIN_SIZE 64
+
+static inline size_t get_next_size(size_t value) {
+  return value < MIN_SIZE ? MIN_SIZE
+         : (value > ((SIZE_MAX >> 1) + 1))
+             ? SIZE_MAX
+             : (size_t)1 << (64 - __builtin_clzll(value - 1));
+}
+
+int fs_set_content(fs_node_t *node, const void *data, size_t size) {
+  if (node == NULL || (size > 0 && data == NULL))
     return -EINVAL;
   if (node->type != FS_NODE_FILE)
     return -EISDIR;
 
-  if (len > node->file.capacity) {
-    uint8_t *buffer = realloc(node->file.content, len);
-    if (!buffer)
+  if (size > node->file.capacity) {
+    size_t capacity = get_next_size(size);
+    uint8_t *buffer = realloc(node->file.content, capacity);
+    if (buffer == NULL)
       return -ENOMEM;
+    node->file.size = size;
     node->file.content = buffer;
-    node->file.capacity = len;
+    node->file.capacity = capacity;
   }
 
-  node->file.size = len;
-  if (len > 0)
-    memcpy(node->file.content, data, len);
+  if (size > 0)
+    memcpy(node->file.content, data, size);
 
   time_t current = time(NULL);
   node->modify_time = current;
@@ -124,24 +141,32 @@ int fs_set_content(fs_node_t *node, const void *data, size_t len) {
   return 0;
 }
 
-fs_node_t *fs_create_root(void) {
-  fs_node_t *root = calloc(1, sizeof(fs_node_t));
-  if (root == NULL)
-    return NULL;
+#define ROOT_NAME ""
+#define ROOT_MODE 0755
 
-  char *name = strdup("");
+fs_node_t *fs_create_root(void) {
+  fs_node_t *root = malloc(sizeof(fs_node_t));
+  if (root == NULL)
+    goto error_exit;
+  memset(root, 0, sizeof(fs_node_t));
+
+  char *name = strdup(ROOT_NAME);
   if (name == NULL)
-    return NULL;
+    goto error_exit;
 
   root->name = name;
-  root->mode = 0755;
+  root->mode = ROOT_MODE;
   root->type = FS_NODE_DIR;
 
   time_t current = time(NULL);
   root->active_time = current;
   root->modify_time = current;
   root->change_time = current;
+
   return root;
+error_exit:
+  free(root);
+  return NULL;
 }
 
 void fs_free(fs_node_t *node) {
@@ -159,19 +184,14 @@ void fs_free(fs_node_t *node) {
   free(node);
 }
 
-int fs_remove(fs_node_t *root, const char *path) {
-  fs_node_t *node = fs_find(root, path);
-  if (node == NULL)
-    return -ENOENT;
-  if (node->parent == NULL)
-    return -EBUSY;
-
+int fs_remove(fs_node_t *node) {
   fs_node_t *parent = node->parent;
   for (size_t i = 0; i < parent->dir.count; i++) {
     if (parent->dir.children[i] == node) {
       if (i + 1 < parent->dir.count--)
         memmove(&parent->dir.children[i], &parent->dir.children[i + 1],
                 (parent->dir.count - i) * sizeof(fs_node_t *));
+
       time_t current = time(NULL);
       parent->modify_time = current;
       parent->change_time = current;

@@ -13,9 +13,9 @@ typedef enum {
 
 typedef struct fs_node {
   char *name;
-  fs_node_type_t type;
   mode_t mode;
   uint32_t flags;
+  fs_node_type_t type;
 
   time_t active_time;
   time_t modify_time;
@@ -32,9 +32,9 @@ typedef struct fs_node {
     } dir;
 
     struct {
-      uint8_t *content;
       size_t size;
       size_t capacity;
+      uint8_t *content;
     } file;
   };
 } fs_node_t;
