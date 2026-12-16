@@ -1,7 +1,7 @@
 #include "tree.h"
 #include "types.h"
 #include <bits/floatn.h>
-#include <errno.h>
+#include <errno.h> // IWYU pragma: keep
 #include <linux/limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -100,6 +100,8 @@ int fs_insert(fs_node_t *root, const char *path, const char *name,
   node->modify_time = current;
   node->change_time = current;
   node->dir.children[node->dir.count++] = child;
+  if (type == FS_NODE_DIR)
+    node->dir.subdirs++;
 
   return 0;
 exit_child:
@@ -199,6 +201,8 @@ int fs_remove(fs_node_t *node) {
       time_t current = time(NULL);
       parent->modify_time = current;
       parent->change_time = current;
+      if (node->type == FS_NODE_DIR)
+        parent->dir.subdirs--;
       fs_free(node);
       return 0;
     }

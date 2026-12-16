@@ -1,6 +1,6 @@
 #include "fuse.h"
 #include "tree.h"
-#include <errno.h>
+#include <errno.h> // IWYU pragma: keep
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -14,11 +14,11 @@ static inline fs_node_t *get_node(const char *path) {
 int fs_getattr(const char *path, struct stat *stbuf,
                struct fuse_file_info *file) {
   (void)file;
-  memset(stbuf, 0, sizeof(*stbuf));
 
   fs_node_t *node = get_node(path);
   if (node == NULL)
     return -ENOENT;
+  memset(stbuf, 0, sizeof(*stbuf));
 
   stbuf->st_uid = getuid();
   stbuf->st_gid = getgid();
@@ -28,10 +28,10 @@ int fs_getattr(const char *path, struct stat *stbuf,
 
   if (node->type == FS_NODE_DIR) {
     stbuf->st_mode = S_IFDIR | node->mode;
-    stbuf->st_nlink = 2;
+    stbuf->st_nlink = 2 + node->dir.subdirs;
   } else {
     stbuf->st_mode = S_IFREG | node->mode;
-    stbuf->st_nlink = 1;
+    stbuf->st_nlink = 1; // no support for hard links
     stbuf->st_size = (off_t)node->file.size;
   }
   return 0;

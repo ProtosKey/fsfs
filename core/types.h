@@ -27,6 +27,7 @@ typedef struct fs_node {
   union {
     struct {
       size_t count;
+      size_t subdirs;
       size_t capacity;
       struct fs_node **children;
     } dir;
