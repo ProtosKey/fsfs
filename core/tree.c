@@ -1,8 +1,8 @@
 #include "tree.h"
 #include "types.h"
-#include <bits/floatn.h>
+#include "utils.h"
 #include <errno.h> // IWYU pragma: keep
-#include <linux/limits.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,15 +107,6 @@ int fs_insert(fs_node_t *root, const char *path, const char *name,
 exit_child:
   free(child);
   return -ENOMEM;
-}
-
-#define MIN_SIZE 64
-
-static inline size_t get_next_size(size_t value) {
-  return value < MIN_SIZE ? MIN_SIZE
-         : (value > ((SIZE_MAX >> 1) + 1))
-             ? SIZE_MAX
-             : (size_t)1 << (64 - __builtin_clzll(value - 1));
 }
 
 int fs_set_content(fs_node_t *node, const void *data, size_t size) {

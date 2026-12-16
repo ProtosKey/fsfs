@@ -1,5 +1,6 @@
 #include "fuse.h"
 #include "tree.h"
+#include "utils.h"
 #include <errno.h> // IWYU pragma: keep
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +55,8 @@ int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
   filler(buf, "..", NULL, 0, 0);
   for (size_t i = 0; i < node->dir.count; i++)
     filler(buf, node->dir.children[i]->name, NULL, 0, 0);
+
+  node->active_time = time(NULL);
   return 0;
 }
 
@@ -65,7 +68,6 @@ int fs_open(const char *path, struct fuse_file_info *file) {
     return -ENOENT;
   if (node->type != FS_NODE_FILE)
     return -EISDIR;
-
   return 0;
 }
 
@@ -87,8 +89,9 @@ int fs_read(const char *path, char *buf, size_t size, off_t offset,
   size_t max_value = node->file.size - (size_t)offset;
   if (size > max_value)
     size = max_value;
-
   memcpy(buf, node->file.content + offset, size);
+
+  node->active_time = time(NULL);
   return (int)size;
 }
 
@@ -109,9 +112,7 @@ int fs_write(const char *path, const char *buf, size_t size, off_t offset,
 
   size_t end = (size_t)offset + size;
   if (end > node->file.capacity) {
-    size_t capacity = node->file.capacity ? node->file.capacity * 2 : 64;
-    if (capacity < end)
-      capacity = end;
+    size_t capacity = get_next_size(end);
     uint8_t *buffer = realloc(node->file.content, capacity);
     if (!buffer)
       return -ENOMEM;
@@ -141,27 +142,33 @@ int fs_truncate(const char *path, off_t new_size, struct fuse_file_info *file) {
     return -EINVAL;
 
   fs_node_t *node = get_node(path);
-  if (!node)
+  if (node == NULL)
     return -ENOENT;
   if (node->type != FS_NODE_FILE)
     return -EISDIR;
 
-  size_t target = (size_t)new_size;
-  if (target > node->file.capacity) {
-    uint8_t *new_buf = realloc(node->file.content, target);
-    if (!new_buf)
-      return -ENOMEM;
-    node->file.content = new_buf;
-    node->file.capacity = target;
+  size_t size = (size_t)new_size;
+  if (size == 0) {
+    free(node->file.content);
+    node->file.content = NULL;
+    node->file.capacity = 0;
+  } else {
+    size_t capacity = get_next_size(size);
+    if (capacity != node->file.capacity) {
+      uint8_t *buffer = realloc(node->file.content, capacity);
+      if (buffer == NULL)
+        return -ENOMEM;
+      node->file.content = buffer;
+      node->file.capacity = capacity;
+    }
+    if (size > node->file.size)
+      memset(node->file.content + node->file.size, 0, size - node->file.size);
   }
+  node->file.size = size;
 
-  if (target > node->file.size)
-    memset(node->file.content + node->file.size, 0, target - node->file.size);
-  node->file.size = target;
-
-  time_t now = time(NULL);
-  node->modify_time = now;
-  node->change_time = now;
+  time_t current = time(NULL);
+  node->modify_time = current;
+  node->change_time = current;
   return 0;
 }
 
@@ -178,16 +185,13 @@ static int insert_by_path(const char *path, fs_node_type_t type, mode_t mode) {
   if (last == path)
     return fs_insert(root, "/", name, type, mode & 0777);
 
-  size_t size = (size_t)(last - path);
-  char *parent = malloc(size + 1);
-  if (!parent)
+  char *parent = strndup(path, (size_t)(last - path));
+  if (parent == NULL)
     return -ENOMEM;
-  memcpy(parent, path, size);
-  parent[size] = '\0';
 
-  int return_value = fs_insert(root, parent, name, type, mode & 0777);
+  int end = fs_insert(root, parent, name, type, mode & 0777);
   free(parent);
-  return return_value;
+  return end;
 }
 
 int fs_create(const char *path, mode_t mode, struct fuse_file_info *file) {
