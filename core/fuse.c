@@ -303,20 +303,38 @@ static int insert_by_path(const char *path, fs_node_type_t type, mode_t mode) {
 
   fs_t *fs = fuse_get_context()->private_data;
   pthread_rwlock_wrlock(&fs->lock);
-  if (last == path) {
-    int end = fs_insert(fs->root, "/", name, type, mode & 0777);
-    pthread_rwlock_unlock(&fs->lock);
-    return end;
+
+  const char *parent_path = "/";
+  char *parent_buffer = NULL;
+  if (last != path) {
+    parent_buffer = strndup(path, (size_t)(last - path));
+    if (parent_buffer == NULL) {
+      pthread_rwlock_unlock(&fs->lock);
+      return -ENOMEM;
+    }
+    parent_path = parent_buffer;
   }
 
-  char *parent = strndup(path, (size_t)(last - path));
-  if (parent == NULL) {
-    pthread_rwlock_unlock(&fs->lock);
-    return -ENOMEM;
+  fs_node_t *parent = find_node(fs, parent_path, true);
+  int end;
+  if (parent == NULL)
+    end = -ENOENT;
+  else if (parent->type != FS_NODE_DIR)
+    end = -ENOTDIR;
+  else if (parent->read_only)
+    end = -EROFS;
+  else {
+    end = fs_insert(fs->root, parent_path, name, type, mode & 0777);
+    if (end == 0 && parent->callbacks != NULL &&
+        parent->callbacks->on_create != NULL) {
+      fs_node_t *child = parent->dir.children[parent->dir.count - 1];
+      end = parent->callbacks->on_create(fs, parent, child);
+      if (end != 0)
+        fs_remove(child);
+    }
   }
 
-  int end = fs_insert(fs->root, parent, name, type, mode & 0777);
-  free(parent);
+  free(parent_buffer);
   pthread_rwlock_unlock(&fs->lock);
   return end;
 }
@@ -434,7 +452,7 @@ error_exit_ent:
   return -ENOENT;
 }
 
-int fs_release(const char *path, struct fuse_file_info *file) {
+int fs_flush(const char *path, struct fuse_file_info *file) {
   (void)file;
 
   fs_t *fs = fuse_get_context()->private_data;

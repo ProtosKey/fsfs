@@ -22,6 +22,7 @@ typedef struct {
   int (*on_change)(fs_t *fs, fs_node_t *node);
   int (*on_delete)(fs_t *fs, fs_node_t *node);
   int (*on_populate)(fs_t *fs, fs_node_t *dir);
+  int (*on_create)(fs_t *fs, fs_node_t *dir, fs_node_t *child);
 } fs_callback_t;
 
 typedef struct fs_node {
