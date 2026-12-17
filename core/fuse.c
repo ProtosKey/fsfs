@@ -2,21 +2,56 @@
 #include "tree.h"
 #include "utils.h"
 #include <errno.h> // IWYU pragma: keep
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
+static void call_populate(fs_node_t *dir, void *arg) {
+  fs_t *fs = arg;
+  if (dir == NULL || dir->type != FS_NODE_DIR)
+    return;
+  if (!dir->dir.lazy || dir->dir.populated)
+    return;
+  if (dir->callbacks == NULL || dir->callbacks->on_populate == NULL)
+    return;
+
+  if (dir->callbacks->on_populate(fs, dir) == 0)
+    dir->dir.populated = true;
+}
+
+static inline fs_node_t *find_node(fs_t *fs, const char *path,
+                                   bool populate_leaf) {
+  return fs_find_walk(fs->root, path, call_populate, fs, populate_leaf);
+}
+
+static int call_read(fs_t *fs, fs_node_t *node) {
+  if (node == NULL || node->type != FS_NODE_FILE)
+    return 0;
+  if (node->file.loaded)
+    return 0;
+  if (node->callbacks == NULL || node->callbacks->on_read == NULL)
+    return 0;
+
+  int check = node->callbacks->on_read(fs, node);
+  if (check == 0)
+    node->file.loaded = true;
+  return check;
+}
+
 int fs_getattr(const char *path, struct stat *stbuf,
                struct fuse_file_info *file) {
   (void)file;
 
   fs_t *fs = fuse_get_context()->private_data;
-  pthread_rwlock_rdlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  pthread_rwlock_wrlock(&fs->lock);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit;
+  if (node->type == FS_NODE_FILE)
+    call_read(fs, node);
   memset(stbuf, 0, sizeof(*stbuf));
 
   stbuf->st_uid = getuid();
@@ -49,8 +84,8 @@ int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
   (void)flags;
 
   fs_t *fs = fuse_get_context()->private_data;
-  pthread_rwlock_rdlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  pthread_rwlock_wrlock(&fs->lock);
+  fs_node_t *node = find_node(fs, path, true);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_DIR)
@@ -75,24 +110,28 @@ error_exit_dir:
 }
 
 int fs_open(const char *path, struct fuse_file_info *file) {
-  (void)file;
-
   fs_t *fs = fuse_get_context()->private_data;
-  pthread_rwlock_rdlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  pthread_rwlock_wrlock(&fs->lock);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_FILE)
     goto error_exit_dir;
+  if (node->read_only && (file->flags & O_ACCMODE) != O_RDONLY)
+    goto error_exit_rofs;
 
+  int check = call_read(fs, node);
   pthread_rwlock_unlock(&fs->lock);
-  return 0;
+  return check;
 error_exit_ent:
   pthread_rwlock_unlock(&fs->lock);
   return -ENOENT;
 error_exit_dir:
   pthread_rwlock_unlock(&fs->lock);
   return -EISDIR;
+error_exit_rofs:
+  pthread_rwlock_unlock(&fs->lock);
+  return -EROFS;
 }
 
 int fs_read(const char *path, char *buf, size_t size, off_t offset,
@@ -103,12 +142,18 @@ int fs_read(const char *path, char *buf, size_t size, off_t offset,
     return -EINVAL;
 
   fs_t *fs = fuse_get_context()->private_data;
-  pthread_rwlock_rdlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  pthread_rwlock_wrlock(&fs->lock);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_FILE)
     goto error_exit_dir;
+
+  int check = call_read(fs, node);
+  if (check != 0) {
+    pthread_rwlock_unlock(&fs->lock);
+    return check;
+  }
 
   if ((size_t)offset >= node->file.size) {
     pthread_rwlock_unlock(&fs->lock);
@@ -139,11 +184,13 @@ int fs_write(const char *path, const char *buf, size_t size, off_t offset,
 
   fs_t *fs = fuse_get_context()->private_data;
   pthread_rwlock_wrlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_FILE)
     goto error_exit_dir;
+  if (node->read_only)
+    goto error_exit_rofs;
   if (size > SIZE_MAX - (size_t)offset)
     goto error_exit_fbig;
 
@@ -169,6 +216,7 @@ int fs_write(const char *path, const char *buf, size_t size, off_t offset,
   time_t current = time(NULL);
   node->modify_time = current;
   node->change_time = current;
+  node->file.dirty = true;
   pthread_rwlock_unlock(&fs->lock);
   return (int)size;
 error_exit_ent:
@@ -177,6 +225,9 @@ error_exit_ent:
 error_exit_dir:
   pthread_rwlock_unlock(&fs->lock);
   return -EISDIR;
+error_exit_rofs:
+  pthread_rwlock_unlock(&fs->lock);
+  return -EROFS;
 error_exit_fbig:
   pthread_rwlock_unlock(&fs->lock);
   return -EFBIG;
@@ -193,11 +244,13 @@ int fs_truncate(const char *path, off_t new_size, struct fuse_file_info *file) {
 
   fs_t *fs = fuse_get_context()->private_data;
   pthread_rwlock_wrlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_FILE)
     goto error_exit_dir;
+  if (node->read_only)
+    goto error_exit_rofs;
 
   size_t size = (size_t)new_size;
   if (size == 0) {
@@ -221,6 +274,8 @@ int fs_truncate(const char *path, off_t new_size, struct fuse_file_info *file) {
   time_t current = time(NULL);
   node->modify_time = current;
   node->change_time = current;
+  node->file.dirty = true;
+
   pthread_rwlock_unlock(&fs->lock);
   return 0;
 error_exit_ent:
@@ -229,6 +284,9 @@ error_exit_ent:
 error_exit_dir:
   pthread_rwlock_unlock(&fs->lock);
   return -EISDIR;
+error_exit_rofs:
+  pthread_rwlock_unlock(&fs->lock);
+  return -EROFS;
 error_exit_nomem:
   pthread_rwlock_unlock(&fs->lock);
   return -ENOMEM;
@@ -275,11 +333,21 @@ int fs_mkdir(const char *path, mode_t mode) {
 int fs_unlink(const char *path) {
   fs_t *fs = fuse_get_context()->private_data;
   pthread_rwlock_wrlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_FILE)
     goto error_exit_dir;
+  if (node->read_only)
+    goto error_exit_rofs;
+
+  if (node->callbacks != NULL && node->callbacks->on_delete != NULL) {
+    int check = node->callbacks->on_delete(fs, node);
+    if (check != 0) {
+      pthread_rwlock_unlock(&fs->lock);
+      return check;
+    }
+  }
 
   int end = fs_remove(node);
   pthread_rwlock_unlock(&fs->lock);
@@ -290,18 +358,31 @@ error_exit_ent:
 error_exit_dir:
   pthread_rwlock_unlock(&fs->lock);
   return -EISDIR;
+error_exit_rofs:
+  pthread_rwlock_unlock(&fs->lock);
+  return -EROFS;
 }
 
 int fs_rmdir(const char *path) {
   fs_t *fs = fuse_get_context()->private_data;
   pthread_rwlock_wrlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  fs_node_t *node = find_node(fs, path, true);
   if (node == NULL)
     goto error_exit_ent;
   if (node->type != FS_NODE_DIR)
     goto error_exit_notdir;
+  if (node->read_only)
+    goto error_exit_rofs;
   if (node->dir.count > 0)
     goto error_exit_notempty;
+
+  if (node->callbacks != NULL && node->callbacks->on_delete != NULL) {
+    int check = node->callbacks->on_delete(fs, node);
+    if (check != 0) {
+      pthread_rwlock_unlock(&fs->lock);
+      return check;
+    }
+  }
 
   int end = fs_remove(node);
   pthread_rwlock_unlock(&fs->lock);
@@ -312,6 +393,9 @@ error_exit_ent:
 error_exit_notdir:
   pthread_rwlock_unlock(&fs->lock);
   return -ENOTDIR;
+error_exit_rofs:
+  pthread_rwlock_unlock(&fs->lock);
+  return -EROFS;
 error_exit_notempty:
   pthread_rwlock_unlock(&fs->lock);
   return -ENOTEMPTY;
@@ -323,7 +407,7 @@ int fs_utimens(const char *path, const struct timespec time_data[2],
 
   fs_t *fs = fuse_get_context()->private_data;
   pthread_rwlock_wrlock(&fs->lock);
-  fs_node_t *node = fs_find(fs->root, path);
+  fs_node_t *node = find_node(fs, path, false);
   if (node == NULL)
     goto error_exit_ent;
 
@@ -348,4 +432,20 @@ int fs_utimens(const char *path, const struct timespec time_data[2],
 error_exit_ent:
   pthread_rwlock_unlock(&fs->lock);
   return -ENOENT;
+}
+
+int fs_release(const char *path, struct fuse_file_info *file) {
+  (void)file;
+
+  fs_t *fs = fuse_get_context()->private_data;
+  pthread_rwlock_wrlock(&fs->lock);
+  fs_node_t *node = find_node(fs, path, false);
+  int check = 0;
+  if (node != NULL && node->type == FS_NODE_FILE && node->file.dirty) {
+    node->file.dirty = false;
+    if (node->callbacks != NULL && node->callbacks->on_change != NULL)
+      check = node->callbacks->on_change(fs, node);
+  }
+  pthread_rwlock_unlock(&fs->lock);
+  return check;
 }

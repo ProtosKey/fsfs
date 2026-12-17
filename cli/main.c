@@ -17,6 +17,7 @@ static const struct fuse_operations operations = {
     .unlink = fs_unlink,
     .rmdir = fs_rmdir,
     .utimens = fs_utimens,
+    .release = fs_release,
 };
 
 int main(int argc, char *argv[]) {

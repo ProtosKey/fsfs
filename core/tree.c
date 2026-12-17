@@ -13,7 +13,8 @@ static bool equals(const char *s1, const char *s2) {
   return strcmp(s1, s2) == 0;
 }
 
-fs_node_t *fs_find(fs_node_t *root, const char *path) {
+fs_node_t *fs_find_walk(fs_node_t *root, const char *path, fs_visit_fn visit,
+                        void *arg, bool visit_leaf) {
   if (root == NULL || path == NULL || path[0] != '/')
     return NULL;
 
@@ -27,6 +28,8 @@ fs_node_t *fs_find(fs_node_t *root, const char *path) {
   while (token != NULL) {
     if (current->type != FS_NODE_DIR)
       goto error_exit;
+    if (visit != NULL)
+      visit(current, arg);
     if (equals(token, "..")) {
       if (current->parent != NULL)
         current = current->parent;
@@ -45,10 +48,16 @@ fs_node_t *fs_find(fs_node_t *root, const char *path) {
   }
 
   free(copy);
+  if (visit_leaf && visit != NULL && current->type == FS_NODE_DIR)
+    visit(current, arg);
   return current;
 error_exit:
   free(copy);
   return NULL;
+}
+
+fs_node_t *fs_find(fs_node_t *root, const char *path) {
+  return fs_find_walk(root, path, NULL, NULL, false);
 }
 
 #define DEFAULT_CAPACITY 8
