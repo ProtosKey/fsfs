@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dbfs C)
+project(fsfs C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -10,9 +10,15 @@ pkg_check_modules(FUSE3 REQUIRED IMPORTED_TARGET fuse3)
 
 add_library(fs_core STATIC
     core/tree.c
+    core/fuse.c
+    core/utils.c
 )
 
 target_include_directories(fs_core PUBLIC include core)
 target_compile_definitions(fs_core PRIVATE _POSIX_C_SOURCE=200809L)
 target_compile_options(fs_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(fs_core PUBLIC PkgConfig::FUSE3)
+
+add_executable(fsfs cli/main.c cli/logger.c)
+target_compile_options(fsfs PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(fsfs PRIVATE fs_core)
