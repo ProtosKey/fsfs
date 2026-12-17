@@ -3,6 +3,7 @@
 
 #include <pthread.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -13,10 +14,20 @@ typedef enum {
   FS_NODE_DIR = 2,
 } fs_node_type_t;
 
+typedef struct fs fs_t;
+typedef struct fs_node fs_node_t;
+
+typedef struct {
+  int (*on_read)(fs_t *fs, fs_node_t *node);
+  int (*on_change)(fs_t *fs, fs_node_t *node);
+  int (*on_delete)(fs_t *fs, fs_node_t *node);
+  int (*on_populate)(fs_t *fs, fs_node_t *dir);
+} fs_callback_t;
+
 typedef struct fs_node {
   char *name;
   mode_t mode;
-  uint32_t flags;
+  bool read_only;
   fs_node_type_t type;
 
   time_t active_time;
@@ -24,6 +35,7 @@ typedef struct fs_node {
   time_t change_time;
 
   struct fs_node *parent;
+  const fs_callback_t *callbacks;
   void *userdata;
 
   union {
@@ -32,19 +44,24 @@ typedef struct fs_node {
       size_t subdirs;
       size_t capacity;
       struct fs_node **children;
+      bool lazy;
+      bool populated;
     } dir;
 
     struct {
       size_t size;
       size_t capacity;
       uint8_t *content;
+      bool loaded;
+      bool dirty;
     } file;
   };
 } fs_node_t;
 
-typedef struct {
+struct fs {
   fs_node_t *root;
   pthread_rwlock_t lock;
-} fs_t;
+  void *userdata;
+};
 
 #endif
