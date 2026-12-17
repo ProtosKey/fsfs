@@ -1,5 +1,5 @@
-#ifndef FUSE_OPS_H
-#define FUSE_OPS_H
+#ifndef FSFS_FUSE_OPS_H
+#define FSFS_FUSE_OPS_H
 
 #define FUSE_USE_VERSION 31
 #include <fuse3/fuse.h>

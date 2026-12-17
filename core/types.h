@@ -1,5 +1,5 @@
-#ifndef CORE_TYPES_H
-#define CORE_TYPES_H
+#ifndef FSFS_TYPES_H
+#define FSFS_TYPES_H
 
 #include <stddef.h>
 #include <stdint.h>

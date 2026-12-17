@@ -1,5 +1,5 @@
-#ifndef UTILS_H
-#define UTILS_H
+#ifndef FSFS_UTILS_H
+#define FSFS_UTILS_H
 
 #include <types.h>
 

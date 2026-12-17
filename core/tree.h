@@ -1,5 +1,5 @@
-#ifndef TREE_H
-#define TREE_H
+#ifndef FSFS_TREE_H
+#define FSFS_TREE_H
 
 #include "types.h"
 
