@@ -1,6 +1,8 @@
 #ifndef FSFS_TYPES_H
 #define FSFS_TYPES_H
 
+#include <pthread.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -39,5 +41,10 @@ typedef struct fs_node {
     } file;
   };
 } fs_node_t;
+
+typedef struct {
+  fs_node_t *root;
+  pthread_rwlock_t lock;
+} fs_t;
 
 #endif

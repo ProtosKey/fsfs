@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(FUSE3 REQUIRED IMPORTED_TARGET fuse3)
 
 add_library(fs_core STATIC
@@ -15,9 +16,9 @@ add_library(fs_core STATIC
 )
 
 target_include_directories(fs_core PUBLIC include core)
-target_compile_definitions(fs_core PRIVATE _POSIX_C_SOURCE=200809L)
+target_compile_definitions(fs_core PUBLIC _POSIX_C_SOURCE=200809L)
 target_compile_options(fs_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(fs_core PUBLIC PkgConfig::FUSE3)
+target_link_libraries(fs_core PUBLIC PkgConfig::FUSE3 Threads::Threads)
 
 add_executable(fsfs cli/main.c cli/logger.c)
 target_compile_options(fsfs PRIVATE -Wall -Wextra -Wpedantic)

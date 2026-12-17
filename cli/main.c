@@ -2,6 +2,7 @@
 #include "logger.h"
 #include "tree.h"
 
+#include <pthread.h>
 #include <string.h>
 
 static const struct fuse_operations operations = {
@@ -24,7 +25,10 @@ int main(int argc, char *argv[]) {
     log_error("Failed to create root node");
     return 1;
   }
-  int check = fuse_main(argc, argv, &operations, root);
+  fs_t fs = {.root = root};
+  pthread_rwlock_init(&fs.lock, NULL);
+  int check = fuse_main(argc, argv, &operations, &fs);
+  pthread_rwlock_destroy(&fs.lock);
   fs_free(root);
   return check;
 }
