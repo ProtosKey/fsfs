@@ -63,7 +63,7 @@ fs_node_t *fs_find(fs_node_t *root, const char *path) {
 #define DEFAULT_CAPACITY 8
 
 int fs_insert(fs_node_t *root, const char *path, const char *name,
-              fs_node_type_t type, mode_t mode) {
+              fs_node_type_t type, mode_t mode, fs_node_t **out_child) {
   if (name == NULL || equals(name, ".") || equals(name, "..") || *name == '\0')
     return -EINVAL;
 
@@ -111,6 +111,8 @@ int fs_insert(fs_node_t *root, const char *path, const char *name,
   node->dir.children[node->dir.count++] = child;
   if (type == FS_NODE_DIR)
     node->dir.subdirs++;
+  if (out_child != NULL)
+    *out_child = child;
 
   return 0;
 exit_child:

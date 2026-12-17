@@ -324,10 +324,10 @@ static int insert_by_path(const char *path, fs_node_type_t type, mode_t mode) {
   else if (parent->read_only)
     end = -EROFS;
   else {
-    end = fs_insert(fs->root, parent_path, name, type, mode & 0777);
+    fs_node_t *child = NULL;
+    end = fs_insert(fs->root, parent_path, name, type, mode & 0777, &child);
     if (end == 0 && parent->callbacks != NULL &&
         parent->callbacks->on_create != NULL) {
-      fs_node_t *child = parent->dir.children[parent->dir.count - 1];
       end = parent->callbacks->on_create(fs, parent, child);
       if (end != 0)
         fs_remove(child);
